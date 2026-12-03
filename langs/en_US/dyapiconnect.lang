@@ -73,4 +73,5 @@ DyaPiConnectFacturxAt = At: %s
 DyaPiConnectFacturxNoResponse = no response / generation failed
 DyaPiConnectTransmittedLabel = Transmitted to the PDP (e-invoicing)
 DyaPiConnectTransmittedHelp = Set automatically by DyaPi once the invoice has been transmitted to the certified platform (PDP). A transmitted invoice is legally immutable and can no longer be deleted, un-validated or modified.
+DyaPiConnectErrorRegister = DyaPi refused the registration (%s). The existing configuration is kept; if the refusal persists, contact DyaPi support.
 DyaPiConnectErrorInvoiceTransmitted = This invoice has been transmitted to the PDP (electronic invoicing) and is legally immutable: it can no longer be deleted, un-validated or modified.

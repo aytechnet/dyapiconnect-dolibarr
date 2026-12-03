@@ -338,5 +338,34 @@ class ActionsDyapiconnect
 
 		return 0;
 	}
+
+	/**
+	 * Scheduled job (every 5 minutes): send again the journal entries a failed notify left behind, so
+	 * that a change reaches DyaPi without waiting for the next one. Costs one SELECT when it is empty.
+	 *
+	 * @param	string	$parameters		Cron parameters (unused)
+	 * @return	int						0 on success, 1 when DyaPi could not be reached (entries kept)
+	 */
+	public function dyapiconnectFlushJournal($parameters = '')
+	{
+		global $conf;
+
+		$this->output = '';
+		$this->error = '';
+
+		if (empty($conf->dyapiconnect) || empty($conf->dyapiconnect->enabled)) {
+			return 0;
+		}
+
+		dol_include_once('/dyapiconnect/lib/dyapiconnect.lib.php');
+		$sent = dyapiconnectFlushJournal($this->db);
+		if ($sent < 0) {
+			$this->error = 'DyaPiConnect: the journal could not be sent, kept for the next run.';
+			return 1;
+		}
+		$this->output = $sent > 0 ? 'DyaPiConnect: '.$sent.' journal entries sent to DyaPi.' : 'DyaPiConnect: journal empty.';
+
+		return 0;
+	}
 }
 

@@ -41,6 +41,7 @@ class InterfaceDyaPiConnectTriggers extends DolibarrTriggers {
 	// bits 8-15 associated to base object (product and category)
 	const TYPE_PRODUCT = 256;
 	const TYPE_CATEGORY = 512;
+	const TYPE_STOCK = 1024; // object id is the PRODUCT whose stock (quantity or lot dates) changed
 
 	// bits 16-31 associated to more complex object like order, shipment, propale, invoice...
 	const TYPE_ORDER = 65536;
@@ -115,50 +116,12 @@ class InterfaceDyaPiConnectTriggers extends DolibarrTriggers {
 	 * @return void
 	 */
 	public function notifyJournal() {
-		global $conf;
-
-		if (empty($conf->dyapiconnect) || empty($conf->dyapiconnect->enabled)) {
-			return; // If module is not enabled, we do nothing
-		}
-
-		if (empty($conf->dyapiconnect->options)) {
+		// only a request that added to the journal sends it; what a failed call leaves behind is sent
+		// again by the scheduled job (dyapiconnectFlushJournal every 5 minutes)
+		if ($this->journal_updated) {
 			dol_include_once('/dyapiconnect/lib/dyapiconnect.lib.php');
 
-			dyapiconnectGetConst();
-		}
-
-		if ($this->journal_updated && !empty($conf->dyapiconnect) && !empty($conf->dyapiconnect->options) && !empty($conf->dyapiconnect->options->auth)) {
-			$sql = "SELECT object_id, object_type FROM ".MAIN_DB_PREFIX."dyapiconnect_journal WHERE entity = ".$conf->entity;
-			$journal_data = [];
-
-			$this->db->begin();
-			$result = $this->db->query($sql);
-			if ($result) {
-				while ($obj = $this->db->fetch_object($result))
-					$journal_data[] = $obj;
-
-				$this->db->commit();
-			} else
-				$this->db->rollback();
-
-			if (count($journal_data) > 0) {
-				$result = dyapiconnectCall('/v1/notify', [ 'journal' => $journal_data ]);
-
-				// a second sql transaction clears the journal and if it fails it is not problematic as it causes a second notify to be made later
-				if (!empty($result) && is_array($result) && count($result) > 0) {
-					$this->db->begin();
-
-					foreach ( $result as $notified ) {
-						$this->db->query("UPDATE ".MAIN_DB_PREFIX."dyapiconnect_journal
-							SET object_type = object_type & ".(~$notified->object_type)."
-							WHERE entity = ".$conf->entity." AND object_id = ".$notified->object_id);
-					}
-
-					$this->db->query("DELETE FROM ".MAIN_DB_PREFIX."dyapiconnect_journal WHERE object_type = 0");
-
-					$this->db->commit();
-				}
-			}
+			dyapiconnectFlushJournal($this->db);
 		}
 
 		$this->journal_updated = false;
@@ -334,9 +297,20 @@ class InterfaceDyaPiConnectTriggers extends DolibarrTriggers {
 				$object_id = $object->id;
 				break;
 
-			//Stock mouvement — the trigger object is the MOVEMENT (not the product): mapping it
-			// to TYPE_PRODUCT needs $object->product_id, to wire only when a stock consumer exists
-			//case 'STOCK_MOVEMENT':
+			// Stock — the trigger object is the movement or the lot, not the product: the journal gets
+			// the product id under TYPE_STOCK, so the many movements of an inventory or a transfer make
+			// one entry per product. A lot counts as well: its DLC/DLUO decides whether its quantity
+			// can still be sold. Kept apart from TYPE_PRODUCT, whose consumers reload the product sheet.
+			case 'STOCK_MOVEMENT':
+				$object_type = self::TYPE_STOCK;
+				$object_id = !empty($object->product_id) ? (int) $object->product_id : (int) $object->fk_product;
+				break;
+			case 'PRODUCTLOT_CREATE':
+			case 'PRODUCTLOT_MODIFY':
+			case 'PRODUCTLOT_DELETE':
+				$object_type = self::TYPE_STOCK;
+				$object_id = (int) $object->fk_product;
+				break;
 
 			// Warehouses
 			case 'WAREHOUSE_CREATE':

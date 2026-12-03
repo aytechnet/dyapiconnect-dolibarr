@@ -21,7 +21,7 @@
  * \brief   Library files with common functions for DyaPiConnect
  */
 
-define("DYAPICONNECT_VERSION", "1.0.2");
+define("DYAPICONNECT_VERSION", "1.0.3");
 
 require_once DOL_DOCUMENT_ROOT."/core/lib/admin.lib.php";
 
@@ -169,6 +169,11 @@ function dyapiconnectGetConst() {
 	if ( empty( $conf->dyapiconnect->options ) )
 		$conf->dyapiconnect->options = json_decode(dolibarr_get_const($db, 'DYAPICONNECT_OPTIONS', $conf->entity));
 
+	// options overwritten by a refused register before 1.0.3 hold only {code, message}: read them as
+	// empty, so the next register starts over instead of keeping the error in the configuration
+	if ( !empty( $conf->dyapiconnect->options ) && !empty( $conf->dyapiconnect->options->code ) && empty( $conf->dyapiconnect->options->uuid ) )
+		$conf->dyapiconnect->options = null;
+
 	if ( empty( $conf->dyapiconnect->options ) )
 		$conf->dyapiconnect->options = (object)[];
 
@@ -177,6 +182,53 @@ function dyapiconnectGetConst() {
 
 	if ( empty( $conf->dyapiconnect->options->web ) )
 		$conf->dyapiconnect->options->web = "https://dyapi.io"; // website host (claim/onboarding), distinct from the API host
+}
+
+/**
+ * Send the pending journal to DyaPi (/v1/notify) and clear what it acknowledged. Called at the end of a
+ * request that added to the journal (trigger) and by the scheduled job every 5 minutes, which sends
+ * again what a failed call left behind: a change is never lost, nor left waiting for the next one.
+ *
+ * @param	DoliDB	$db		database handler
+ * @return	int				number of journal entries sent, 0 when none or not registered, -1 on error
+ */
+function dyapiconnectFlushJournal($db) {
+	global $conf;
+
+	if (empty($conf->dyapiconnect) || empty($conf->dyapiconnect->enabled))
+		return 0;
+
+	dyapiconnectGetConst();
+	if (empty($conf->dyapiconnect->options->auth))
+		return 0; // not registered: nothing can be authenticated
+
+	$journal_data = [];
+	$result = $db->query("SELECT object_id, object_type FROM ".MAIN_DB_PREFIX."dyapiconnect_journal WHERE entity = ".((int) $conf->entity));
+	if (!$result)
+		return -1;
+	while ($obj = $db->fetch_object($result))
+		$journal_data[] = $obj;
+
+	if (count($journal_data) == 0)
+		return 0;
+
+	$notified = dyapiconnectCall('/v1/notify', [ 'journal' => $journal_data ]);
+	if (empty($notified) || !is_array($notified))
+		return -1; // kept for the next call
+
+	// a failure here only causes the same entries to be sent again later
+	$db->begin();
+	foreach ($notified as $n) {
+		if (!isset($n->object_id, $n->object_type))
+			continue;
+		$db->query("UPDATE ".MAIN_DB_PREFIX."dyapiconnect_journal
+			SET object_type = object_type & ".(~((int) $n->object_type))."
+			WHERE entity = ".((int) $conf->entity)." AND object_id = ".((int) $n->object_id));
+	}
+	$db->query("DELETE FROM ".MAIN_DB_PREFIX."dyapiconnect_journal WHERE object_type = 0");
+	$db->commit();
+
+	return count($journal_data);
 }
 
 /**
@@ -430,11 +482,21 @@ function dyapiconnectCallRegister($api_key, $backtopage = '', $state = '') {
 
 		$result = dyapiconnectCall("/v1/register", $register);
 
-		if (!empty($result)) {
-			dolibarr_set_const($db, 'DYAPICONNECT_OPTIONS', json_encode($conf->dyapiconnect->options = $result), 'chaine', 0, '', $conf->entity);
-			// remember what we just sent, so dyapiconnectReRegisterIfChanged() only re-registers on a change
-			dolibarr_set_const($db, 'DYAPICONNECT_SELLER_HASH', dyapiconnectSellerFingerprint($sellerData), 'chaine', 0, '', $conf->entity);
+		// only a successful register replaces the stored options: a refusal ({code, message}, such as
+		// 409 Secret conflict) or an unreadable answer would otherwise drop the uuid, secret and auth
+		// token of a working licence, every later call to DyaPi going unauthenticated
+		if (empty($result) || !empty($result->code) || empty($result->uuid) || empty($result->secret) || empty($result->auth)) {
+			$conf->dyapiconnect->register_error = !empty($result->code)
+				? $result->code.(!empty($result->message) ? ' '.$result->message : '')
+				: (empty($result) ? 'no answer' : 'incomplete answer');
+			dol_syslog('dyapiconnect: register refused by DyaPi: '.$conf->dyapiconnect->register_error, LOG_ERR);
+
+			return null;
 		}
+
+		dolibarr_set_const($db, 'DYAPICONNECT_OPTIONS', json_encode($conf->dyapiconnect->options = $result), 'chaine', 0, '', $conf->entity);
+		// remember what we just sent, so dyapiconnectReRegisterIfChanged() only re-registers on a change
+		dolibarr_set_const($db, 'DYAPICONNECT_SELLER_HASH', dyapiconnectSellerFingerprint($sellerData), 'chaine', 0, '', $conf->entity);
 
 		return $result;
 	}

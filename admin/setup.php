@@ -176,6 +176,14 @@ if ($action == 'connect') {
 	if (empty($result))
 		$error++;
 
+	// scheduled jobs are only added when the module is enabled: add the ones of a newer version here,
+	// without a disable/enable (insert_cronjobs skips the jobs already there)
+	if (!$error) {
+		dol_include_once('/dyapiconnect/core/modules/modDyaPiConnect.class.php');
+		$moddyapiconnect = new modDyaPiConnect($db);
+		$moddyapiconnect->insert_cronjobs();
+	}
+
 	if (!$error) {
 		// hand off to DyaPi via the signed claim link so the user signs in (or creates an account) and
 		// confirms linking this licence. The secret stays here; only the signature travels. We pass this
@@ -189,7 +197,9 @@ if ($action == 'connect') {
 
 		setEventMessages($langs->trans("SetupSaved"), null, 'mesgs');
 	} else {
-		setEventMessages($langs->trans("Error"), null, 'errors');
+		setEventMessages(!empty($conf->dyapiconnect->register_error)
+			? $langs->trans("DyaPiConnectErrorRegister", $conf->dyapiconnect->register_error)
+			: $langs->trans("Error"), null, 'errors');
 	}
 }
 

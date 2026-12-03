@@ -1,5 +1,23 @@
 # CHANGELOG DYAPICONNECT FOR [DOLIBARR ERP CRM](https://www.dolibarr.org)
 
+## 1.0.3
+
+- **Stock changes notify DyaPi** (`STOCK_MOVEMENT`, `PRODUCTLOT_CREATE` / `MODIFY` / `DELETE` →
+  `TYPE_STOCK`, carrying the product id): a supplier reception, an inventory, a transfer, a shipment
+  or a lot whose DLC/DLUO changes lets DyaPi send the quantity left to sell back to the connected
+  shops, computed through the product associations of each sync. The movements of one product
+  make a single journal entry, however many there are.
+- **A refused registration no longer erases the connection**: only a successful `/v1/register`
+  answer replaces the stored configuration. A refusal (such as `409 Secret conflict`) used to be
+  saved in its place, losing the licence's identifier, secret and authentication token: every later
+  notification went unauthenticated and the journal was never acknowledged. The refusal is now logged
+  and shown on the setup page; a configuration already overwritten this way is read as empty, so the
+  next registration starts over.
+- **Journal sent again every 5 minutes** (scheduled job « DyaPiConnect journal resend »): a change
+  whose notification failed used to wait for the next change before reaching DyaPi. Needs Dolibarr's
+  scheduled jobs to run (Scheduled jobs module + cron). Added on enabling the module, or on an
+  existing installation by saving the module setup page once.
+
 ## 1.0.2
 
 - **Supplier invoices notify DyaPi** (`BILL_SUPPLIER_VALIDATE` / `UNVALIDATE` / `DELETE` /

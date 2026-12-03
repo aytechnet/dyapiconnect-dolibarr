@@ -260,6 +260,20 @@ class modDyaPiConnect extends DolibarrModules {
 				'test' => '$conf->dyapiconnect->enabled',
 				'priority' => 50,
 			),
+			1 => array(
+				'label' => 'DyaPiConnect journal resend',
+				'jobtype' => 'method',
+				'class' => '/dyapiconnect/class/actions_dyapiconnect.class.php',
+				'objectname' => 'ActionsDyapiconnect',
+				'method' => 'dyapiconnectFlushJournal',
+				'parameters' => '',
+				'comment' => 'Send again to DyaPi the journal entries a failed notification left behind (stock, orders, invoices...).',
+				'frequency' => 5,
+				'unitfrequency' => 60,
+				'status' => 1,
+				'test' => '$conf->dyapiconnect->enabled',
+				'priority' => 50,
+			),
 		);
 		// Example: $this->cronjobs=array(
 		//    0=>array('label'=>'My label', 'jobtype'=>'method', 'class'=>'/dir/class/file.class.php', 'objectname'=>'MyClass', 'method'=>'myMethod', 'parameters'=>'param1, param2', 'comment'=>'Comment', 'frequency'=>2, 'unitfrequency'=>3600, 'status'=>0, 'test'=>'$conf->dyapiconnect->enabled', 'priority'=>50),
